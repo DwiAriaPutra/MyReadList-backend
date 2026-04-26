@@ -4,16 +4,22 @@ const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
 const register = async (req, res) => {
-  const { username, password } = req.body;
+  const { username, email, password } = req.body;
 
-  if (!username || !password) {
-    return res.status(400).json({ message: 'Username dan password wajib diisi' });
+  if (!username || !email || !password) {
+    return res.status(400).json({ message: 'Username, email, dan password wajib diisi' });
   }
 
   try {
+    // Cek apakah email sudah ada
+    const [existingEmail] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
+    if (existingEmail.length > 0) {
+      return res.status(400).json({ message: 'Email sudah terdaftar' });
+    }
+
     // Cek apakah username sudah ada
-    const [existingUser] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
-    if (existingUser.length > 0) {
+    const [existingUsername] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
+    if (existingUsername.length > 0) {
       return res.status(400).json({ message: 'Username sudah terdaftar' });
     }
 
@@ -22,7 +28,7 @@ const register = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // Simpan user baru
-    await db.query('INSERT INTO users (username, password) VALUES (?, ?)', [username, hashedPassword]);
+    await db.query('INSERT INTO users (username, email, password) VALUES (?, ?, ?)', [username, email, hashedPassword]);
 
     res.status(201).json({ message: 'Registrasi berhasil' });
   } catch (error) {
@@ -31,17 +37,22 @@ const register = async (req, res) => {
 };
 
 const login = async (req, res) => {
-  const { username, password } = req.body;
+  const { email, username, password } = req.body;
+  const identifier = email || username;
 
-  if (!username || !password) {
-    return res.status(400).json({ message: 'Username dan password wajib diisi' });
+  if (!identifier || !password) {
+    return res.status(400).json({ message: 'Email/Username dan password wajib diisi' });
   }
 
   try {
-    // Cari user
-    const [rows] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
+    // Cari user berdasarkan email ATAU username
+    const [rows] = await db.query(
+      'SELECT * FROM users WHERE email = ? OR username = ?',
+      [identifier, identifier]
+    );
+
     if (rows.length === 0) {
-      return res.status(400).json({ message: 'Username atau password salah' });
+      return res.status(400).json({ message: 'Email/Username atau password salah' });
     }
 
     const user = rows[0];
@@ -49,17 +60,17 @@ const login = async (req, res) => {
     // Bandingkan password
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(400).json({ message: 'Username atau password salah' });
+      return res.status(400).json({ message: 'Email/Username atau password salah' });
     }
 
-    // Buat Access Token (masa aktif singkat, misal 15m)
+    // Buat Access Token
     const accessToken = jwt.sign(
       { id: user.id, username: user.username },
       process.env.JWT_SECRET,
       { expiresIn: '15m' }
     );
 
-    // Buat Refresh Token (masa aktif lama, misal 7d)
+    // Buat Refresh Token
     const refreshToken = jwt.sign(
       { id: user.id, username: user.username },
       process.env.REFRESH_TOKEN_SECRET,
@@ -73,6 +84,7 @@ const login = async (req, res) => {
       user: { id: user.id, username: user.username }
     });
   } catch (error) {
+    console.error('Login error:', error);
     res.status(500).json({ message: 'Terjadi kesalahan server', error: error.message });
   }
 };
